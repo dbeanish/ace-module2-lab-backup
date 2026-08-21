@@ -21,6 +21,58 @@ function favicon () {
   return utils.extractFilename(config.get('application.favicon'))
 }
 
+function unescapeString (str: string): string {
+  return str.replace(/\\(.)/g, (match, p1) => {
+    switch (p1) {
+      case 'n': return '\n'
+      case 'r': return '\r'
+      case 't': return '\t'
+      case 'b': return '\b'
+      case 'f': return '\f'
+      default: return p1
+    }
+  })
+}
+
+function safeEvalString (str: string): string | null {
+  // Regex for single-quoted string
+  const singleQuoteRegex = /^'([^'\\]*(?:\\.[^'\\]*)*)'$/
+  // Regex for double-quoted string
+  const doubleQuoteRegex = /^"([^"\\]*(?:\\.[^"\\]*)*)"$/
+  // Regex for backtick string (without string interpolation ${})
+  const backtickRegex = /^`([^`\\]*(?:\\.[^`\\]*)*)`$/
+  // Regex for numeric literal
+  const numericRegex = /^(?:[0-9]+(?:\.[0-9]+)?)$/
+  // Regex for boolean literal
+  const booleanRegex = /^(?:true|false)$/
+  // Regex for null literal
+  const nullRegex = /^null$/
+
+  let match = str.match(singleQuoteRegex)
+  if (match !== null) {
+    return unescapeString(match[1])
+  }
+
+  match = str.match(doubleQuoteRegex)
+  if (match !== null) {
+    return unescapeString(match[1])
+  }
+
+  match = str.match(backtickRegex)
+  if (match !== null) {
+    // Make sure there is no interpolation in backticks to prevent arbitrary JS execution
+    if (!match[1].includes('${')) {
+      return unescapeString(match[1])
+    }
+  }
+
+  if (numericRegex.test(str) || booleanRegex.test(str) || nullRegex.test(str)) {
+    return str
+  }
+
+  return null
+}
+
 export function getUserProfile () {
   return async (req: Request, res: Response, next: NextFunction) => {
     let template: string
@@ -58,7 +110,11 @@ export function getUserProfile () {
         if (!code) {
           throw new Error('Username is null')
         }
-        username = eval(code) // eslint-disable-line no-eval
+        const evaluated = safeEvalString(code)
+        if (evaluated === null) {
+          throw new Error('Unsafe or invalid code expression')
+        }
+        username = evaluated
       } catch (err) {
         username = '\\' + username
       }
